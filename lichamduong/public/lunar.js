@@ -199,3 +199,8 @@ function canChiMonth(lunarMonth, lunarYear) {
   const monthChiIdx = (lunarMonth + 1) % 12;
   return CAN[monthCanIdx] + " " + CHI[monthChiIdx];
 }
+
+// Cho phép server (Node) dùng chung thuật toán này; trình duyệt bỏ qua đoạn này.
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { convertSolar2Lunar, convertLunar2Solar, jdFromDate, canChiYear, canChiDay, canChiMonth };
+}

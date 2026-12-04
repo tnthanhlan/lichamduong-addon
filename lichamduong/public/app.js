@@ -152,8 +152,8 @@ function renderCalendar() {
 }
 
 function hasReminderOn(d, m, y) {
-  const [ld, lm] = convertSolar2Lunar(d, m, y);
-  return loadReminders().some(r => r.lunarDay === ld && r.lunarMonth === lm);
+  const [ld, lm, , leap] = convertSolar2Lunar(d, m, y);
+  return !leap && loadReminders().some(r => r.lunarDay === ld && r.lunarMonth === lm);
 }
 
 function renderPanel() {
@@ -163,7 +163,7 @@ function renderPanel() {
   $("selLunar").textContent =
     `Âm lịch: ${ld}/${lm}${leap ? " (nhuận)" : ""} · Ngày ${canChiDay(jd)} · Tháng ${canChiMonth(lm, ly)} · Năm ${canChiYear(ly)}`;
 
-  const list = loadReminders().filter(r => r.lunarDay === ld && r.lunarMonth === lm);
+  const list = leap ? [] : loadReminders().filter(r => r.lunarDay === ld && r.lunarMonth === lm);
   const box = $("reminderList");
   box.innerHTML = "";
   if (list.length === 0) {
@@ -207,8 +207,8 @@ function occurrenceFor(r) {
   for (let i = 0; i < 400; i++) {
     const d = new Date(base);
     d.setDate(d.getDate() + i);
-    const [ld, lm, ly] = convertSolar2Lunar(d.getDate(), d.getMonth() + 1, d.getFullYear());
-    if (ld === r.lunarDay && lm === r.lunarMonth && (r.repeat || ly === r.targetLunarYear)) {
+    const [ld, lm, ly, leap] = convertSolar2Lunar(d.getDate(), d.getMonth() + 1, d.getFullYear());
+    if (!leap && ld === r.lunarDay && lm === r.lunarMonth && (r.repeat || !r.targetLunarYear || ly === r.targetLunarYear)) {
       const eventDate = new Date(d.getFullYear(), d.getMonth(), d.getDate(), hh, mm, 0);
       const notifyDate = new Date(eventDate.getTime() - leadMs);
       if (notifyDate.getTime() >= Date.now() - 60000) {
@@ -304,38 +304,155 @@ $("saveBtn").addEventListener("click", async () => {
   renderCalendar();
 });
 
-// ---- Thông báo ----
-$("enableNotif").addEventListener("click", async () => {
-  if (!("Notification" in window)) {
-    alert("Trình duyệt này không hỗ trợ thông báo.");
-    return;
+// ---- Nhắc nhở đang chờ xác nhận (máy chủ giữ trạng thái, thiết bị nào cũng thấy) ----
+let pendingList = [];
+
+async function fetchPending() {
+  try {
+    const res = await fetch("/api/pending");
+    if (!res.ok) return;
+    pendingList = await res.json();
+    renderPending();
+    closeStaleNotifications();
+  } catch (e) {}
+}
+
+function renderPending() {
+  const box = $("pendingBox");
+  if (!box) return;
+  box.innerHTML = "";
+  pendingList.forEach((p) => {
+    const ev = new Date(p.eventMs + 7 * 3600 * 1000); // giờ Việt Nam
+    const evStr = `${pad2(ev.getUTCDate())}/${pad2(ev.getUTCMonth() + 1)}/${ev.getUTCFullYear()}`;
+    const card = document.createElement("div");
+    card.className = "pending-card";
+    card.innerHTML = `
+      <div class="p-title">🔔 ${escapeHtml(p.title)}</div>
+      <div class="p-sub">Ngày âm lịch ${p.lunarDay}/${p.lunarMonth} (${evStr})${p.leadDays > 0 ? " · báo trước " + p.leadDays + " ngày" : ""}. Sẽ nhắc lại cho tới khi bạn xác nhận.</div>
+      <button>Đã xác nhận</button>`;
+    card.querySelector("button").addEventListener("click", async () => {
+      try {
+        const res = await fetch("/api/reminders/" + encodeURIComponent(p.id) + "/ack", { method: "POST" });
+        if (!res.ok) throw new Error("ack failed");
+      } catch (e) {
+        alert("Chưa xác nhận được, kiểm tra kết nối tới máy chủ rồi bấm lại.");
+        return;
+      }
+      await fetchPending();
+    });
+    box.appendChild(card);
+  });
+}
+
+// Đóng các thông báo trên thanh trạng thái của thiết bị này nếu đã được xác nhận ở nơi khác.
+async function closeStaleNotifications() {
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return;
+    const ids = new Set(pendingList.map((p) => p.id));
+    const notes = await reg.getNotifications();
+    notes.forEach((n) => {
+      const d = n.data || {};
+      if (d.type === "reminder" && !ids.has(d.id)) n.close();
+    });
+  } catch (e) {}
+}
+
+// ---- Thông báo đẩy (Web Push): nhận được cả khi app đóng ----
+function urlBase64ToUint8Array(b64) {
+  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+}
+
+function pushSupport() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+    const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    return { ok: false, reason: ios
+      ? "iPhone/iPad: cần iOS 16.4 trở lên và phải thêm ứng dụng ra màn hình chính (Chia sẻ → Thêm vào MH chính), rồi mở từ biểu tượng đó."
+      : "Trình duyệt này không hỗ trợ thông báo đẩy. Hãy dùng Chrome/Edge/Safari bản mới." };
   }
-  const perm = await Notification.requestPermission();
-  if (perm === "granted") {
-    new Notification("Đã bật thông báo", { body: "Bạn sẽ nhận nhắc nhở khi ứng dụng đang mở." });
+  return { ok: true };
+}
+
+function setPushStatus(text, bad) {
+  const el = $("pushStatus");
+  if (!el) return;
+  el.textContent = text;
+  el.style.color = bad ? "var(--lacquer)" : "var(--jade)";
+}
+
+async function sendSubscription(sub) {
+  const res = await fetch("/api/push/subscribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ subscription: sub.toJSON(), ua: navigator.userAgent }),
+  });
+  if (!res.ok) throw new Error("subscribe failed");
+  return res.json();
+}
+
+async function ensurePushSubscription(askPermission) {
+  const sup = pushSupport();
+  if (!sup.ok) { setPushStatus(sup.reason, true); return false; }
+  if (Notification.permission === "denied") {
+    setPushStatus("Thông báo đang bị chặn. Vào cài đặt trình duyệt/điện thoại → cho phép thông báo cho trang này rồi bấm lại.", true);
+    return false;
+  }
+  if (Notification.permission !== "granted") {
+    if (!askPermission) { setPushStatus("Thiết bị này CHƯA bật thông báo — bấm nút bên dưới.", true); return false; }
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { setPushStatus("Bạn chưa cho phép thông báo.", true); return false; }
+  }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const keyRes = await fetch("/api/push/key");
+      const { publicKey } = await keyRes.json();
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) });
+    }
+    const r = await sendSubscription(sub); // gửi lại mỗi lần mở app để tự phục hồi nếu máy chủ mất dữ liệu
+    setPushStatus(`Thiết bị này đã bật thông báo ✔ (máy chủ đang quản lý ${r.devices} thiết bị).`, false);
+    return true;
+  } catch (e) {
+    setPushStatus("Không đăng ký được thông báo: " + (e && e.message ? e.message : "lỗi không rõ") + ". Kiểm tra kết nối rồi bấm lại.", true);
+    return false;
+  }
+}
+
+$("enableNotif").addEventListener("click", async () => {
+  const ok = await ensurePushSubscription(true);
+  if (ok) {
+    try {
+      const res = await fetch("/api/push/test", { method: "POST" });
+      const r = await res.json();
+      if (!r.sent) setPushStatus("Đã đăng ký nhưng máy chủ chưa gửi được thông báo thử — bấm 'Gửi thử' lại sau ít giây.", true);
+    } catch (e) {}
   }
 });
 
-async function checkReminders() {
-  if (!("Notification" in window) || Notification.permission !== "granted") return;
-  const now = new Date();
-  for (const r of loadReminders()) {
-    const occ = occurrenceFor(r);
-    if (!occ) continue;
-    const nt = occ.notifyDate;
-    const key = `${nt.getFullYear()}-${nt.getMonth()+1}-${nt.getDate()}-${nt.getHours()}-${nt.getMinutes()}`;
-    const sameMoment = nt.getFullYear() === now.getFullYear() && nt.getMonth() === now.getMonth() &&
-      nt.getDate() === now.getDate() && nt.getHours() === now.getHours() && nt.getMinutes() === now.getMinutes();
-    if (sameMoment && r.lastNotifiedKey !== key) {
-      const body = r.leadDays > 0
-        ? `Còn ${r.leadDays} ngày nữa tới ngày âm lịch ${r.lunarDay}/${r.lunarMonth}`
-        : `Hôm nay là ngày âm lịch ${r.lunarDay}/${r.lunarMonth}`;
-      new Notification(r.title, { body, icon: "icon-192.png" });
-      await patchReminderApi(r.id, { lastNotifiedKey: key });
-    }
+$("testPush").addEventListener("click", async () => {
+  const ok = await ensurePushSubscription(true);
+  if (!ok) return;
+  try {
+    const res = await fetch("/api/push/test", { method: "POST" });
+    const r = await res.json();
+    setPushStatus(r.sent
+      ? `Đã gửi thử tới ${r.sent}/${r.total} thiết bị — kiểm tra thanh thông báo.`
+      : "Máy chủ không gửi được thông báo thử. Hãy bấm 'Bật thông báo' lại.", !r.sent);
+  } catch (e) {
+    setPushStatus("Không kết nối được máy chủ.", true);
   }
+});
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    if (e.data && e.data.type === "refresh-pending") fetchPending();
+  });
 }
-setInterval(checkReminders, 20000);
+// Khi đang mở app: làm mới danh sách chờ xác nhận mỗi phút (nhẹ, chỉ khi đang nhìn thấy).
+setInterval(() => { if (document.visibilityState === "visible") fetchPending(); }, 60000);
 
 // ---- Đồng bộ định kỳ với server ----
 // Đồng bộ nền chỉ chạy 1 lần/ngày lúc 01h (đỡ tốn tài nguyên máy chủ khi có
@@ -368,6 +485,7 @@ document.addEventListener("visibilitychange", async () => {
     await fetchReminders();
     renderCalendar();
     renderPanel();
+    fetchPending();
   }
 });
 
@@ -481,4 +599,6 @@ if ("serviceWorker" in navigator) {
   await fetchReminders();
   renderCalendar();
   renderPanel();
+  fetchPending();
+  ensurePushSubscription(false); // chỉ cập nhật trạng thái / tự đăng ký lại nếu đã được cấp quyền
 })();

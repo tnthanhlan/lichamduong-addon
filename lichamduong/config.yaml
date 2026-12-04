@@ -1,5 +1,5 @@
 name: "Lịch Âm Dương"
-version: "1.4.2"
+version: "1.5.0"
 slug: "lichamduong"
 description: "Lịch âm dương Việt Nam, nhắc nhở theo ngày/tháng âm lịch, đồng bộ mọi thiết bị"
 url: "https://lich.tnthanhlan.trade"
@@ -17,5 +17,7 @@ map:
   - "data:rw"
 options:
   cloudflare_tunnel_token: ""
+  repeat_minutes: 60
 schema:
   cloudflare_tunnel_token: "str?"
+  repeat_minutes: "int(15,720)?"

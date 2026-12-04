@@ -259,6 +259,22 @@
     background:#fff;border:1px dashed var(--gold);border-radius:10px;
     font-size:0.75rem;color:var(--ink-soft);margin-left:12px;margin-right:12px;
   }
+  #pendingBox{margin:12px 12px 0;}
+  .pending-card{
+    background:#fff;border:2px solid var(--lacquer);border-radius:12px;padding:12px 14px;margin-bottom:10px;
+    box-shadow:0 2px 10px rgba(166,50,58,.18);
+  }
+  .pending-card .p-title{font-weight:700;color:var(--lacquer);font-size:1rem;}
+  .pending-card .p-sub{font-size:0.8rem;color:var(--ink-soft);margin:4px 0 10px;}
+  .pending-card button{
+    background:var(--lacquer);color:#fff;border:none;border-radius:8px;padding:9px 16px;
+    font-size:0.88rem;font-weight:700;cursor:pointer;
+  }
+  #testPush{
+    background:var(--jade);color:#fff;border:none;border-radius:8px;
+    padding:8px 12px;font-size:0.78rem;font-weight:700;cursor:pointer;margin-top:8px;margin-left:6px;
+  }
+  #pushStatus{margin-top:8px;font-weight:600;}
   #enableNotif{
     background:var(--gold);color:#23324A;border:none;border-radius:8px;
     padding:8px 12px;font-size:0.78rem;font-weight:700;cursor:pointer;margin-top:8px;
@@ -299,6 +315,8 @@
 
 <div class="page">
 <div class="left-col">
+
+<div id="pendingBox"></div>
 
 <header>
   <div class="seal" id="moonSeal">🌙</div>
@@ -342,8 +360,9 @@
 </div>
 
 <div class="note-banner">
-  Ghi chú: thông báo hoạt động khi ứng dụng đang mở hoặc chạy nền trên trình duyệt. Để nhận nhắc nhở ổn định nhất, hãy cài ứng dụng ra màn hình chính và cho phép quyền thông báo.
-  <div><button id="enableNotif">Bật thông báo</button></div>
+  Nhắc nhở được máy chủ tại nhà canh giờ và gửi thẳng tới điện thoại/máy tính đã bật thông báo, kể cả khi bạn không mở ứng dụng. Thông báo sẽ nhắc lặp lại cho tới khi bạn bấm "Đã xác nhận". Mỗi thiết bị cần bật 1 lần ở đây. Trên iPhone: cần iOS 16.4 trở lên và thêm ứng dụng ra màn hình chính trước.
+  <div id="pushStatus">Đang kiểm tra...</div>
+  <div><button id="enableNotif">Bật thông báo</button><button id="testPush">Gửi thử</button></div>
 </div>
 
 <div class="note-banner">

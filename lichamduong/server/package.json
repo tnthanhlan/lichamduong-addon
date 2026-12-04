@@ -1,12 +1,13 @@
 {
   "name": "lichamduong-server",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Server đồng bộ nhắc nhở lịch âm dương cho mọi thiết bị",
   "main": "index.js",
   "scripts": {
     "start": "node index.js"
   },
   "dependencies": {
-    "express": "^4.19.2"
+    "express": "^4.19.2",
+    "web-push": "^3.6.7"
   }
 }
