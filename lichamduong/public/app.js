@@ -1,4 +1,22 @@
+const APP_VERSION = "1.5.1";
 const $ = (id) => document.getElementById(id);
+
+// Bắt mọi lỗi không lường trước và hiện ra ngay ở ô trạng thái thông báo (để không bao giờ "im lặng").
+window.addEventListener("error", (e) => {
+  const el = document.getElementById("pushStatus");
+  if (el && /Đang/.test(el.textContent)) { el.textContent = "Lỗi: " + (e.message || "không rõ") + " (v" + APP_VERSION + ")"; el.style.color = "var(--lacquer)"; }
+});
+window.addEventListener("unhandledrejection", (e) => {
+  const el = document.getElementById("pushStatus");
+  if (el && /Đang/.test(el.textContent)) { el.textContent = "Lỗi: " + ((e.reason && e.reason.message) || e.reason || "không rõ") + " (v" + APP_VERSION + ")"; el.style.color = "var(--lacquer)"; }
+});
+
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, rej) => setTimeout(() => rej(new Error(label + " quá lâu không phản hồi")), ms)),
+  ]);
+}
 const MONTH_VN = ["Tháng Một","Tháng Hai","Tháng Ba","Tháng Tư","Tháng Năm","Tháng Sáu",
   "Tháng Bảy","Tháng Tám","Tháng Chín","Tháng Mười","Tháng Mười Một","Tháng Chạp"];
 
@@ -392,36 +410,48 @@ async function sendSubscription(sub) {
   return res.json();
 }
 
+async function getRegistration() {
+  let reg = await navigator.serviceWorker.getRegistration();
+  if (!reg) reg = await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
+  if (reg.active) return reg;
+  return withTimeout(navigator.serviceWorker.ready, 10000, "Kích hoạt service worker");
+}
+
 async function ensurePushSubscription(askPermission) {
   const sup = pushSupport();
   if (!sup.ok) { setPushStatus(sup.reason, true); return false; }
-  if (Notification.permission === "denied") {
-    setPushStatus("Thông báo đang bị chặn. Vào cài đặt trình duyệt/điện thoại → cho phép thông báo cho trang này rồi bấm lại.", true);
-    return false;
-  }
-  if (Notification.permission !== "granted") {
-    if (!askPermission) { setPushStatus("Thiết bị này CHƯA bật thông báo — bấm nút bên dưới.", true); return false; }
-    const perm = await Notification.requestPermission();
-    if (perm !== "granted") { setPushStatus("Bạn chưa cho phép thông báo.", true); return false; }
-  }
   try {
-    const reg = await navigator.serviceWorker.ready;
+    if (Notification.permission === "denied") {
+      setPushStatus("Thông báo đang bị chặn. Trên Android: nhấn giữ biểu tượng ứng dụng → Thông tin ứng dụng → Thông báo → Bật; hoặc Chrome → ⋮ → Cài đặt → Cài đặt trang web → Thông báo. Rồi bấm lại. (v" + APP_VERSION + ")", true);
+      return false;
+    }
+    if (Notification.permission !== "granted") {
+      if (!askPermission) { setPushStatus("Thiết bị này CHƯA bật thông báo — bấm nút 'Bật thông báo' bên dưới. (v" + APP_VERSION + ")", true); return false; }
+      setPushStatus("Đang xin quyền thông báo — hãy chọn 'Cho phép' trên màn hình...", false);
+      const perm = await withTimeout(Promise.resolve(Notification.requestPermission()), 60000, "Xin quyền thông báo");
+      if (perm !== "granted") { setPushStatus("Bạn chưa cho phép thông báo. Bấm lại và chọn 'Cho phép'.", true); return false; }
+    }
+    setPushStatus("Đang đăng ký thiết bị với máy chủ...", false);
+    const reg = await getRegistration();
     let sub = await reg.pushManager.getSubscription();
     if (!sub) {
-      const keyRes = await fetch("/api/push/key");
+      const keyRes = await withTimeout(fetch("/api/push/key"), 10000, "Lấy khóa từ máy chủ");
       const { publicKey } = await keyRes.json();
-      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) });
+      sub = await withTimeout(
+        reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) }),
+        20000, "Đăng ký với dịch vụ đẩy của Google");
     }
-    const r = await sendSubscription(sub); // gửi lại mỗi lần mở app để tự phục hồi nếu máy chủ mất dữ liệu
-    setPushStatus(`Thiết bị này đã bật thông báo ✔ (máy chủ đang quản lý ${r.devices} thiết bị).`, false);
+    const r = await withTimeout(sendSubscription(sub), 10000, "Gửi đăng ký lên máy chủ"); // gửi lại mỗi lần mở app để tự phục hồi
+    setPushStatus(`Thiết bị này đã bật thông báo ✔ (máy chủ đang quản lý ${r.devices} thiết bị). v${APP_VERSION}`, false);
     return true;
   } catch (e) {
-    setPushStatus("Không đăng ký được thông báo: " + (e && e.message ? e.message : "lỗi không rõ") + ". Kiểm tra kết nối rồi bấm lại.", true);
+    setPushStatus("Không đăng ký được thông báo: " + (e && e.message ? e.message : "lỗi không rõ") + ". Bấm 'Bật thông báo' để thử lại. (v" + APP_VERSION + ")", true);
     return false;
   }
 }
 
 $("enableNotif").addEventListener("click", async () => {
+  setPushStatus("Đang xử lý...", false);
   const ok = await ensurePushSubscription(true);
   if (ok) {
     try {
@@ -433,6 +463,7 @@ $("enableNotif").addEventListener("click", async () => {
 });
 
 $("testPush").addEventListener("click", async () => {
+  setPushStatus("Đang gửi thử...", false);
   const ok = await ensurePushSubscription(true);
   if (!ok) return;
   try {
@@ -589,7 +620,7 @@ function updateMoonSeal() {
 // ---- Service worker ----
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
+    navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {});
   });
 }
 
@@ -600,5 +631,5 @@ if ("serviceWorker" in navigator) {
   renderCalendar();
   renderPanel();
   fetchPending();
-  ensurePushSubscription(false); // chỉ cập nhật trạng thái / tự đăng ký lại nếu đã được cấp quyền
+  ensurePushSubscription(false).catch(() => {}); // chỉ cập nhật trạng thái / tự đăng ký lại nếu đã được cấp quyền
 })();

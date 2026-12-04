@@ -1,4 +1,4 @@
-const CACHE = "lich-am-duong-v11";
+const CACHE = "lich-am-duong-v12";
 const FILES = ["./index.html", "./lunar.js", "./app.js", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (e) => {
